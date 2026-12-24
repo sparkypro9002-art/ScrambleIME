@@ -325,7 +325,7 @@ class ScrambledImeService : InputMethodService() {
     private fun disableAllFeedback(view: View) {
         view.isSoundEffectsEnabled = false
         view.isHapticFeedbackEnabled = false
-        view.isDefaultFocusHighlightEnabled = false
+        view.defaultFocusHighlightEnabled = false
     }
 
     private fun updateControlLabels() {
