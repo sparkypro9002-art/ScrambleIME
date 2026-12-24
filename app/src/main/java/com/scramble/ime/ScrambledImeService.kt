@@ -372,9 +372,13 @@ class ScrambledImeService : InputMethodService() {
     }
 
     private fun switchKeyboard() {
-        val switched = try {
-            switchToNextInputMethod(false)
-        } catch (_: Throwable) {
+        val switched = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                switchToNextInputMethod(false)
+            } catch (_: Throwable) {
+                false
+            }
+        } else {
             false
         }
         if (!switched) {
