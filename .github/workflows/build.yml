@@ -1,0 +1,49 @@
+name: Build ScrambleIME
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Run unit tests, lint, and build debug APK
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+
+      - name: Verify zero permissions in merged manifest
+        run: |
+          MANIFEST=$(find app/build/intermediates/merged_manifests/debug -name AndroidManifest.xml | head -n 1)
+          if [ -z "$MANIFEST" ] || [ ! -f "$MANIFEST" ]; then
+            echo "Merged manifest not found under app/build/intermediates/merged_manifests/debug"
+            exit 1
+          fi
+          if grep -q "uses-permission" "$MANIFEST"; then
+            echo "ERROR: Unexpected permission found in merged manifest ($MANIFEST):"
+            grep "uses-permission" "$MANIFEST"
+            exit 1
+          fi
+          echo "Verified: ZERO uses-permission entries in $MANIFEST."
+
+      - name: Copy debug APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk ScrambleIME-debug.apk
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScrambleIME-debug
+          path: ScrambleIME-debug.apk
