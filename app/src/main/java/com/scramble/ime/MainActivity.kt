@@ -21,7 +21,6 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
@@ -33,13 +32,15 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Ensure a persistent fixed layout exists in Direct Boot storage on first launch.
+        ImePrefs.loadOrCreateLayout(this)
         setContentView(buildContentView())
     }
 
     private fun buildContentView(): View {
-        val bgColor = getColor(R.color.bg_oled)
-        val primaryText = getColor(R.color.text_primary)
-        val secondaryText = getColor(R.color.text_secondary)
+        val bgColor = getColor(R.color.kb_bg_tray)
+        val primaryText = getColor(R.color.kb_text_primary)
+        val secondaryText = getColor(R.color.kb_text_secondary)
         val basePad = dp(20)
 
         val scrollView = ScrollView(this).apply {
@@ -84,7 +85,7 @@ class MainActivity : Activity() {
                 text = getString(R.string.app_name)
                 setTextColor(primaryText)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
-                setTypeface(typeface, Typeface.BOLD)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
             }
         )
         container.addView(
@@ -106,52 +107,28 @@ class MainActivity : Activity() {
             marginTop(12, height = dp(52))
         )
 
-        // Shuffle toggle card (stored in device-protected storage)
-        val toggleCard = createCard().apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val toggleTextColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        toggleTextColumn.addView(
-            TextView(this).apply {
-                text = getString(R.string.toggle_shuffle_every_tap)
-                setTextColor(primaryText)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTypeface(typeface, Typeface.BOLD)
-            }
+        // Persistent fixed layout card
+        val layoutCard = createCard()
+        layoutCard.addView(
+            createActionButton(R.string.btn_regenerate_layout) {
+                ImePrefs.regenerateLayout(this@MainActivity)
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.toast_layout_regenerated,
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
         )
-        toggleTextColumn.addView(
+        layoutCard.addView(
             TextView(this).apply {
-                text = getString(R.string.toggle_shuffle_desc)
+                text = getString(R.string.regenerate_desc)
                 setTextColor(secondaryText)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             },
-            marginTop(2)
+            marginTop(8)
         )
-        toggleCard.addView(
-            toggleTextColumn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(12)
-            }
-        )
-        val shuffleSwitch = Switch(this).apply {
-            isChecked = ImePrefs.isShuffleOnEveryTap(this@MainActivity)
-            minHeight = dp(48)
-            contentDescription = getString(R.string.toggle_shuffle_every_tap)
-            setOnCheckedChangeListener { _, isChecked ->
-                ImePrefs.setShuffleOnEveryTap(this@MainActivity, isChecked)
-            }
-        }
-        toggleCard.addView(
-            shuffleSwitch,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-        container.addView(toggleCard, marginTop(16))
+        container.addView(layoutCard, marginTop(16))
 
         // Safe test box card
         val testCard = createCard()
@@ -160,7 +137,7 @@ class MainActivity : Activity() {
                 text = getString(R.string.test_section_title)
                 setTextColor(primaryText)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTypeface(typeface, Typeface.BOLD)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
             }
         )
 
@@ -252,7 +229,7 @@ class MainActivity : Activity() {
                 text = getString(R.string.checklist_title)
                 setTextColor(primaryText)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTypeface(typeface, Typeface.BOLD)
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
             }
         )
         checklistCard.addView(
@@ -282,8 +259,9 @@ class MainActivity : Activity() {
             text = getString(textRes)
             isAllCaps = false
             transformationMethod = null
-            setTextColor(getColor(R.color.text_primary))
+            setTextColor(getColor(R.color.kb_text_primary))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.SANS_SERIF
             background = getDrawable(R.drawable.button_surface_bg)
             backgroundTintList = null
             stateListAnimator = null

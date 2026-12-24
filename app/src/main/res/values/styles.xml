@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.ScrambleIME" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/bg_oled</item>
-        <item name="android:statusBarColor">@color/bg_oled</item>
-        <item name="android:navigationBarColor">@color/bg_oled</item>
-        <item name="android:colorAccent">@color/accent_muted</item>
-        <item name="android:textColorPrimary">@color/text_primary</item>
-        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:windowBackground">@color/kb_bg_tray</item>
+        <item name="android:statusBarColor">@color/kb_bg_tray</item>
+        <item name="android:navigationBarColor">@color/kb_bg_tray</item>
+        <item name="android:colorAccent">@color/kb_enter_blue</item>
+        <item name="android:textColorPrimary">@color/kb_text_primary</item>
+        <item name="android:textColorSecondary">@color/kb_text_secondary</item>
     </style>
 </resources>

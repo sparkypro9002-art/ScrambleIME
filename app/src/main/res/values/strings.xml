@@ -4,31 +4,33 @@
     <string name="ime_name">ScrambleIME</string>
     <string name="subtype_label">English (Scrambled)</string>
 
-    <string name="main_subtitle">100% offline • Zero permissions • Direct Boot ready</string>
+    <string name="main_subtitle">100% offline • Zero permissions • Fixed Direct Boot layout</string>
     <string name="btn_enable_ime">1. Enable ScrambleIME</string>
     <string name="btn_select_ime">2. Select Keyboard</string>
-    <string name="toggle_shuffle_every_tap">Shuffle after every single tap</string>
-    <string name="toggle_shuffle_desc">On by default. Re-randomizes all keys after each character typed.</string>
+    <string name="btn_regenerate_layout">Generate New Fixed Layout</string>
+    <string name="regenerate_desc">Layout stays fixed across taps and lock-screen opens until you generate a new one.</string>
+    <string name="toast_layout_regenerated">New fixed scramble layout saved.</string>
 
     <string name="test_section_title">Safe Test Box</string>
     <string name="test_box_hint">Test typing password here</string>
     <string name="btn_show">Show</string>
     <string name="btn_hide">Hide</string>
-    <string name="test_enter_idle">Verify letters, Shift, Symbols, Del, and Enter before lock-screen use.</string>
+    <string name="test_enter_idle">Verify letters, Shift, ?123, =\\&lt;, Backspace, Space, and Enter before lock-screen use.</string>
     <string name="test_enter_action">Enter received (editor action).</string>
     <string name="test_enter_key">Enter received (key event).</string>
 
     <string name="checklist_title">Pre-Lock-Screen Checklist</string>
-    <string name="checklist_body">• Disable Android\'s &quot;Show passwords&quot; setting so characters never flash as you type.\n• Disable any OEM &quot;Secure keyboard for passwords&quot; override so ScrambleIME is used on password fields.\n• Confirm Shift, Symbols, Del (tap &amp; hold), and Enter work in the test box above before changing your screen lock to an alphanumeric password.\n• Use KB on the keyboard to switch back to your normal keyboard anytime.\n• Screenshots and screen recording are blocked on this screen (FLAG_SECURE).</string>
+    <string name="checklist_body">• Disable Android\'s &quot;Show passwords&quot; setting so characters never flash as you type.\n• Disable any OEM &quot;Secure keyboard for passwords&quot; override so ScrambleIME is used on password fields.\n• Keep this fixed layout memorized or test it thoroughly before changing your screen lock to an alphanumeric password.\n• Use the globe key to switch back to your normal keyboard anytime.\n• Screenshots and screen recording are blocked (FLAG_SECURE).</string>
 
     <string name="settings_unavailable">Input method settings could not be opened on this device.</string>
 
-    <string name="key_shift_off">shift</string>
-    <string name="key_shift_on">SHIFT</string>
-    <string name="key_sym">SYM</string>
+    <string name="key_sym_page1">\?123</string>
+    <string name="key_sym_page2">=\\&lt;</string>
     <string name="key_abc">ABC</string>
-    <string name="key_kb">KB</string>
-    <string name="key_del">DEL</string>
-    <string name="key_enter">ENTER</string>
-    <string name="key_space_label">SP</string>
+    <string name="key_period">.</string>
+    <string name="desc_shift">Shift</string>
+    <string name="desc_backspace">Backspace</string>
+    <string name="desc_switch_kb">Switch keyboard</string>
+    <string name="desc_space">Space</string>
+    <string name="desc_enter">Enter</string>
 </resources>

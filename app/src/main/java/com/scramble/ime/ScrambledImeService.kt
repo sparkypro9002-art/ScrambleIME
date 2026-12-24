@@ -2,6 +2,8 @@ package com.scramble.ime
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -18,27 +20,27 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
+import android.widget.TextView
 
 class ScrambledImeService : InputMethodService() {
 
-    private val shuffler = KeyShuffler()
+    private enum class KeyboardPage {
+        LETTERS,
+        SYMBOLS_1,
+        SYMBOLS_2
+    }
+
     private val repeatHandler = Handler(Looper.getMainLooper())
 
     private var rootContainer: LinearLayout? = null
-    private var gridContainer: LinearLayout? = null
-    private var shiftButton: Button? = null
-    private var symButton: Button? = null
-
-    private var keyButtons: List<Button> = emptyList()
-    private var currentChars: List<Char> = emptyList()
-    private var renderedSymbolsMode: Boolean? = null
-
-    private var isShifted = false
-    private var isSymbolsMode = false
-    private var isDeleting = false
+    private var currentLayout: FixedLayout? = null
+    private var currentPage: KeyboardPage = KeyboardPage.LETTERS
+    private var isShifted: Boolean = false
+    private var isDeleting: Boolean = false
 
     private val deleteRepeatRunnable = object : Runnable {
         override fun run() {
@@ -57,15 +59,16 @@ class ScrambledImeService : InputMethodService() {
 
     override fun onCreateInputView(): View {
         applySecureWindowFlag()
+        currentLayout = ImePrefs.loadOrCreateLayout(this)
 
-        val bgColor = getColor(R.color.bg_oled)
-        val basePadH = dp(4)
+        val keyGapHalf = dpF(1.5f).toInt().coerceAtLeast(1)
+        val basePadH = (dp(4) - keyGapHalf).coerceAtLeast(0)
         val basePadTop = dp(6)
         val basePadBottom = dp(8)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bgColor)
+            setBackgroundColor(getColor(R.color.kb_bg_tray))
             setPadding(basePadH, basePadTop, basePadH, basePadBottom)
             disableAllFeedback(this)
             setOnApplyWindowInsetsListener { view, insets ->
@@ -92,25 +95,8 @@ class ScrambledImeService : InputMethodService() {
             }
         }
 
-        val grid = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            disableAllFeedback(this)
-        }
-        root.addView(
-            grid,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-
-        root.addView(buildControlRow())
-
         rootContainer = root
-        gridContainer = grid
-        renderedSymbolsMode = null
-        renderShuffledKeys()
-
+        renderKeyboard()
         return root
     }
 
@@ -118,12 +104,13 @@ class ScrambledImeService : InputMethodService() {
         super.onStartInputView(info, restarting)
         applySecureWindowFlag()
         stopRepeatingDelete()
+        // Always load the persistent saved layout; never auto-reshuffle on open or tap.
+        currentLayout = ImePrefs.loadOrCreateLayout(this)
         if (!restarting) {
+            currentPage = KeyboardPage.LETTERS
             isShifted = false
-            isSymbolsMode = false
         }
-        updateControlLabels()
-        renderShuffledKeys()
+        renderKeyboard()
     }
 
     override fun onWindowShown() {
@@ -145,111 +132,456 @@ class ScrambledImeService : InputMethodService() {
         try {
             window?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } catch (_: Throwable) {
-            // Some host windows may not be initialized yet during early lifecycle callbacks.
+            // Host window may not exist yet during early lifecycle callbacks.
         }
     }
 
-    private fun buildGridIfNeeded() {
-        val grid = gridContainer ?: return
-        if (renderedSymbolsMode == isSymbolsMode && keyButtons.isNotEmpty()) {
-            return
+    private fun renderKeyboard() {
+        val root = rootContainer ?: return
+        val layout = currentLayout ?: ImePrefs.loadOrCreateLayout(this).also { currentLayout = it }
+
+        root.removeAllViews()
+
+        val keyGapHalf = dpF(1.5f).toInt().coerceAtLeast(1)
+        val rowGapV = dp(5)
+        val numberHeight = dp(38)
+        val keyHeight = dp(46)
+        val keyCorner = dpF(6f)
+        val pillCorner = dpF(23f)
+
+        val surfaceColor = getColor(R.color.kb_key_surface)
+        val modifierColor = getColor(R.color.kb_key_modifier)
+        val enterColor = getColor(R.color.kb_enter_blue)
+
+        // Row 1: Fixed scrambled number row (0-9, 38dp).
+        val numberRow = createRow(weightSum = 10f, topMargin = 0)
+        for (digit in layout.digits) {
+            val key = createTextKey(
+                label = digit.toString(),
+                textSizeSp = 15f,
+                bgColor = surfaceColor,
+                cornerRadiusPx = keyCorner
+            ) {
+                commitText(digit.toString())
+            }
+            addWeighted(numberRow, key, weight = 1f, height = numberHeight, marginH = keyGapHalf)
+        }
+        root.addView(numberRow)
+
+        // Rows 2-4: Exact 5-row staggered geometry (10 / 9 / 7 + modifiers).
+        when (currentPage) {
+            KeyboardPage.LETTERS -> {
+                val letters = if (isShifted) layout.letters.uppercase() else layout.letters
+                root.addView(buildMainRow2(letters.substring(0, 10), keyHeight, keyGapHalf, rowGapV, surfaceColor, keyCorner))
+                root.addView(buildMainRow3(letters.substring(10, 19), keyHeight, keyGapHalf, rowGapV, surfaceColor, keyCorner))
+                root.addView(buildLettersRow4(letters.substring(19, 26), keyHeight, keyGapHalf, rowGapV, surfaceColor, modifierColor, keyCorner))
+            }
+            KeyboardPage.SYMBOLS_1 -> {
+                val syms = layout.symbols
+                root.addView(buildMainRow2(syms.substring(0, 10), keyHeight, keyGapHalf, rowGapV, surfaceColor, keyCorner))
+                root.addView(buildMainRow3(syms.substring(10, 19), keyHeight, keyGapHalf, rowGapV, surfaceColor, keyCorner))
+                root.addView(
+                    buildSymbolsRow4(
+                        leftLabel = getString(R.string.key_sym_page2),
+                        onLeftClick = {
+                            currentPage = KeyboardPage.SYMBOLS_2
+                            renderKeyboard()
+                        },
+                        chars = syms.substring(19, 26),
+                        keyHeight = keyHeight,
+                        keyGapHalf = keyGapHalf,
+                        rowGapV = rowGapV,
+                        surfaceColor = surfaceColor,
+                        modifierColor = modifierColor,
+                        keyCorner = keyCorner
+                    )
+                )
+            }
+            KeyboardPage.SYMBOLS_2 -> {
+                val remaining = layout.symbols.substring(26)
+                root.addView(buildSymbolsPage2Row2(remaining, keyHeight, keyGapHalf, rowGapV, surfaceColor, keyCorner))
+                // Keep empty row 3 with exact 46dp height so switching pages never jumps vertically.
+                root.addView(createSpacerRow(keyHeight, rowGapV))
+                root.addView(
+                    buildSymbolsRow4(
+                        leftLabel = getString(R.string.key_sym_page1),
+                        onLeftClick = {
+                            currentPage = KeyboardPage.SYMBOLS_1
+                            renderKeyboard()
+                        },
+                        chars = null,
+                        keyHeight = keyHeight,
+                        keyGapHalf = keyGapHalf,
+                        rowGapV = rowGapV,
+                        surfaceColor = surfaceColor,
+                        modifierColor = modifierColor,
+                        keyCorner = keyCorner
+                    )
+                )
+            }
         }
 
-        grid.removeAllViews()
-        val rowSizes = if (isSymbolsMode) SYMBOL_ROW_SIZES else MAIN_ROW_SIZES
-        val keyMargin = dp(2)
-        val keyHeight = dp(48)
-        val createdButtons = ArrayList<Button>(rowSizes.sum())
+        // Row 5: Bottom action row (?123/ABC 1.5x, globe 1x, space 4.5x, '.' 1x, Enter pill 1.8x).
+        val actionRow = createRow(weightSum = 9.8f, topMargin = rowGapV)
 
-        for (rowIndex in rowSizes.indices) {
-            val cols = rowSizes[rowIndex]
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                disableAllFeedback(this)
-            }
-
-            // Center the 9-key bottom row in symbols mode so every key keeps identical width.
-            val needsCenterSpacer = isSymbolsMode && cols == 9
-            if (needsCenterSpacer) {
-                row.weightSum = 10f
-                row.addView(Space(this), LinearLayout.LayoutParams(0, keyHeight, 0.5f))
+        val modeLabel = getString(
+            if (currentPage == KeyboardPage.LETTERS) R.string.key_sym_page1 else R.string.key_abc
+        )
+        val modeKey = createTextKey(
+            label = modeLabel,
+            textSizeSp = 14f,
+            bgColor = modifierColor,
+            cornerRadiusPx = keyCorner
+        ) {
+            currentPage = if (currentPage == KeyboardPage.LETTERS) {
+                KeyboardPage.SYMBOLS_1
             } else {
-                row.weightSum = cols.toFloat()
+                KeyboardPage.LETTERS
             }
+            renderKeyboard()
+        }
+        addWeighted(actionRow, modeKey, weight = 1.5f, height = keyHeight, marginH = keyGapHalf)
 
-            for (col in 0 until cols) {
-                val slotIndex = createdButtons.size
-                val button = createFlatKeyButton(isControl = false).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                    setOnClickListener { onCharacterKeyPressed(slotIndex) }
+        val globeKey = createIconKey(
+            iconRes = R.drawable.ic_key_globe,
+            descriptionRes = R.string.desc_switch_kb,
+            bgColor = modifierColor,
+            cornerRadiusPx = keyCorner
+        ) {
+            switchKeyboard()
+        }
+        addWeighted(actionRow, globeKey, weight = 1.0f, height = keyHeight, marginH = keyGapHalf)
+
+        val spaceKey = createTextKey(
+            label = "",
+            textSizeSp = 14f,
+            bgColor = surfaceColor,
+            cornerRadiusPx = keyCorner
+        ) {
+            commitText(" ")
+        }.apply {
+            contentDescription = getString(R.string.desc_space)
+        }
+        addWeighted(actionRow, spaceKey, weight = 4.5f, height = keyHeight, marginH = keyGapHalf)
+
+        val periodKey = createTextKey(
+            label = getString(R.string.key_period),
+            textSizeSp = 20f,
+            bgColor = surfaceColor,
+            cornerRadiusPx = keyCorner
+        ) {
+            commitText(".")
+        }
+        addWeighted(actionRow, periodKey, weight = 1.0f, height = keyHeight, marginH = keyGapHalf)
+
+        val enterKey = createIconKey(
+            iconRes = R.drawable.ic_key_enter,
+            descriptionRes = R.string.desc_enter,
+            bgColor = enterColor,
+            cornerRadiusPx = pillCorner
+        ) {
+            handleEnter()
+        }
+        addWeighted(actionRow, enterKey, weight = 1.8f, height = keyHeight, marginH = keyGapHalf)
+
+        root.addView(actionRow)
+    }
+
+    private fun buildMainRow2(
+        chars: String,
+        keyHeight: Int,
+        keyGapHalf: Int,
+        rowGapV: Int,
+        surfaceColor: Int,
+        keyCorner: Float
+    ): LinearLayout {
+        val row = createRow(weightSum = 10f, topMargin = rowGapV)
+        for (ch in chars) {
+            val key = createTextKey(
+                label = ch.toString(),
+                textSizeSp = 20f,
+                bgColor = surfaceColor,
+                cornerRadiusPx = keyCorner
+            ) {
+                commitText(ch.toString())
+            }
+            addWeighted(row, key, weight = 1f, height = keyHeight, marginH = keyGapHalf)
+        }
+        return row
+    }
+
+    private fun buildMainRow3(
+        chars: String,
+        keyHeight: Int,
+        keyGapHalf: Int,
+        rowGapV: Int,
+        surfaceColor: Int,
+        keyCorner: Float
+    ): LinearLayout {
+        val row = createRow(weightSum = 10f, topMargin = rowGapV)
+        // 0.5 key-width empty side margins for authentic staggered alignment.
+        row.addView(
+            Space(this),
+            LinearLayout.LayoutParams(0, keyHeight, 0.5f).apply {
+                marginStart = keyGapHalf
+            }
+        )
+        for (ch in chars) {
+            val key = createTextKey(
+                label = ch.toString(),
+                textSizeSp = 20f,
+                bgColor = surfaceColor,
+                cornerRadiusPx = keyCorner
+            ) {
+                commitText(ch.toString())
+            }
+            addWeighted(row, key, weight = 1f, height = keyHeight, marginH = keyGapHalf)
+        }
+        row.addView(
+            Space(this),
+            LinearLayout.LayoutParams(0, keyHeight, 0.5f).apply {
+                marginEnd = keyGapHalf
+            }
+        )
+        return row
+    }
+
+    private fun buildLettersRow4(
+        chars: String,
+        keyHeight: Int,
+        keyGapHalf: Int,
+        rowGapV: Int,
+        surfaceColor: Int,
+        modifierColor: Int,
+        keyCorner: Float
+    ): LinearLayout {
+        val row = createRow(weightSum = 10f, topMargin = rowGapV)
+        val shiftKey = createIconKey(
+            iconRes = if (isShifted) R.drawable.ic_key_shift_active else R.drawable.ic_key_shift,
+            descriptionRes = R.string.desc_shift,
+            bgColor = modifierColor,
+            cornerRadiusPx = keyCorner
+        ) {
+            isShifted = !isShifted
+            renderKeyboard()
+        }
+        addWeighted(row, shiftKey, weight = 1.5f, height = keyHeight, marginH = keyGapHalf)
+
+        for (ch in chars) {
+            val key = createTextKey(
+                label = ch.toString(),
+                textSizeSp = 20f,
+                bgColor = surfaceColor,
+                cornerRadiusPx = keyCorner
+            ) {
+                commitText(ch.toString())
+            }
+            addWeighted(row, key, weight = 1f, height = keyHeight, marginH = keyGapHalf)
+        }
+
+        val backspaceKey = createBackspaceKey(modifierColor, keyCorner)
+        addWeighted(row, backspaceKey, weight = 1.5f, height = keyHeight, marginH = keyGapHalf)
+        return row
+    }
+
+    private fun buildSymbolsRow4(
+        leftLabel: String,
+        onLeftClick: () -> Unit,
+        chars: String?,
+        keyHeight: Int,
+        keyGapHalf: Int,
+        rowGapV: Int,
+        surfaceColor: Int,
+        modifierColor: Int,
+        keyCorner: Float
+    ): LinearLayout {
+        val row = createRow(weightSum = 10f, topMargin = rowGapV)
+        val leftKey = createTextKey(
+            label = leftLabel,
+            textSizeSp = 14f,
+            bgColor = modifierColor,
+            cornerRadiusPx = keyCorner,
+            onClick = onLeftClick
+        )
+        addWeighted(row, leftKey, weight = 1.5f, height = keyHeight, marginH = keyGapHalf)
+
+        if (chars != null) {
+            for (ch in chars) {
+                val key = createTextKey(
+                    label = ch.toString(),
+                    textSizeSp = 20f,
+                    bgColor = surfaceColor,
+                    cornerRadiusPx = keyCorner
+                ) {
+                    commitText(ch.toString())
                 }
-                val lp = LinearLayout.LayoutParams(0, keyHeight, 1f).apply {
-                    setMargins(keyMargin, keyMargin, keyMargin, keyMargin)
+                addWeighted(row, key, weight = 1f, height = keyHeight, marginH = keyGapHalf)
+            }
+        } else {
+            row.addView(Space(this), LinearLayout.LayoutParams(0, keyHeight, 7f))
+        }
+
+        val backspaceKey = createBackspaceKey(modifierColor, keyCorner)
+        addWeighted(row, backspaceKey, weight = 1.5f, height = keyHeight, marginH = keyGapHalf)
+        return row
+    }
+
+    private fun buildSymbolsPage2Row2(
+        chars: String,
+        keyHeight: Int,
+        keyGapHalf: Int,
+        rowGapV: Int,
+        surfaceColor: Int,
+        keyCorner: Float
+    ): LinearLayout {
+        val row = createRow(weightSum = 10f, topMargin = rowGapV)
+        val totalSpacerWeight = (10 - chars.length).coerceAtLeast(0).toFloat()
+        val sideSpacerWeight = totalSpacerWeight / 2f
+        if (sideSpacerWeight > 0f) {
+            row.addView(
+                Space(this),
+                LinearLayout.LayoutParams(0, keyHeight, sideSpacerWeight).apply {
+                    marginStart = keyGapHalf
                 }
-                row.addView(button, lp)
-                createdButtons.add(button)
-            }
-
-            if (needsCenterSpacer) {
-                row.addView(Space(this), LinearLayout.LayoutParams(0, keyHeight, 0.5f))
-            }
-
-            grid.addView(
-                row,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
             )
         }
-
-        keyButtons = createdButtons
-        renderedSymbolsMode = isSymbolsMode
+        for (ch in chars) {
+            val key = createTextKey(
+                label = ch.toString(),
+                textSizeSp = 20f,
+                bgColor = surfaceColor,
+                cornerRadiusPx = keyCorner
+            ) {
+                commitText(ch.toString())
+            }
+            addWeighted(row, key, weight = 1f, height = keyHeight, marginH = keyGapHalf)
+        }
+        if (sideSpacerWeight > 0f) {
+            row.addView(
+                Space(this),
+                LinearLayout.LayoutParams(0, keyHeight, sideSpacerWeight).apply {
+                    marginEnd = keyGapHalf
+                }
+            )
+        }
+        return row
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun buildControlRow(): LinearLayout {
-        val margin = dp(2)
-        val height = dp(46)
-
-        val row = LinearLayout(this).apply {
+    private fun createRow(weightSum: Float, topMargin: Int): LinearLayout =
+        LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            weightSum = 5f
-            setPadding(0, dp(4), 0, 0)
+            this.weightSum = weightSum
             disableAllFeedback(this)
-        }
-
-        val shift = createFlatKeyButton(isControl = true).apply {
-            text = getString(R.string.key_shift_off)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setOnClickListener {
-                isShifted = !isShifted
-                updateControlLabels()
-                renderShuffledKeys()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                this.topMargin = topMargin
             }
         }
-        shiftButton = shift
 
-        val sym = createFlatKeyButton(isControl = true).apply {
-            text = getString(R.string.key_sym)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setOnClickListener {
-                isSymbolsMode = !isSymbolsMode
-                updateControlLabels()
-                renderShuffledKeys()
+    private fun createSpacerRow(height: Int, topMargin: Int): Space =
+        Space(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                height
+            ).apply {
+                this.topMargin = topMargin
             }
         }
-        symButton = sym
 
-        val kb = createFlatKeyButton(isControl = true).apply {
-            text = getString(R.string.key_kb)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setOnClickListener { switchKeyboard() }
+    private fun addWeighted(
+        row: LinearLayout,
+        view: View,
+        weight: Float,
+        height: Int,
+        marginH: Int
+    ) {
+        val lp = LinearLayout.LayoutParams(0, height, weight).apply {
+            marginStart = marginH
+            marginEnd = marginH
+        }
+        row.addView(view, lp)
+    }
+
+    private fun createRoundedKeyBackground(color: Int, cornerRadiusPx: Float): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color)
+            cornerRadius = cornerRadiusPx
         }
 
-        val del = createFlatKeyButton(isControl = true).apply {
-            text = getString(R.string.key_del)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+    private fun createTextKey(
+        label: String,
+        textSizeSp: Float,
+        bgColor: Int,
+        cornerRadiusPx: Float,
+        onClick: () -> Unit
+    ): TextView =
+        TextView(this).apply {
+            text = label
+            setTextColor(getColor(R.color.kb_text_primary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+            typeface = Typeface.SANS_SERIF
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            maxLines = 1
+            background = createRoundedKeyBackground(bgColor, cornerRadiusPx)
+            backgroundTintList = null
+            foreground = null
+            stateListAnimator = null
+            outlineProvider = null
+            elevation = 0f
+            translationZ = 0f
+            isClickable = true
+            isFocusable = false
+            isFocusableInTouchMode = false
+            disableAllFeedback(this)
+            setOnClickListener { onClick() }
+        }
+
+    private fun createIconKey(
+        iconRes: Int,
+        descriptionRes: Int,
+        bgColor: Int,
+        cornerRadiusPx: Float,
+        onClick: () -> Unit
+    ): ImageButton =
+        ImageButton(this).apply {
+            setImageResource(iconRes)
+            scaleType = ImageView.ScaleType.CENTER
+            contentDescription = getString(descriptionRes)
+            setPadding(0, 0, 0, 0)
+            background = createRoundedKeyBackground(bgColor, cornerRadiusPx)
+            backgroundTintList = null
+            foreground = null
+            stateListAnimator = null
+            outlineProvider = null
+            elevation = 0f
+            translationZ = 0f
+            isFocusable = false
+            isFocusableInTouchMode = false
+            disableAllFeedback(this)
+            setOnClickListener { onClick() }
+        }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun createBackspaceKey(bgColor: Int, cornerRadiusPx: Float): ImageButton =
+        ImageButton(this).apply {
+            setImageResource(R.drawable.ic_key_backspace)
+            scaleType = ImageView.ScaleType.CENTER
+            contentDescription = getString(R.string.desc_backspace)
+            setPadding(0, 0, 0, 0)
+            background = createRoundedKeyBackground(bgColor, cornerRadiusPx)
+            backgroundTintList = null
+            foreground = null
+            stateListAnimator = null
+            outlineProvider = null
+            elevation = 0f
+            translationZ = 0f
+            isFocusable = false
+            isFocusableInTouchMode = false
+            disableAllFeedback(this)
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -273,54 +605,9 @@ class ScrambledImeService : InputMethodService() {
                 }
             }
             setOnClickListener {
-                // Deletion is dispatched on ACTION_DOWN / repeat timer to support continuous delete.
+                // Deletion fires on ACTION_DOWN / repeat timer to support continuous delete.
             }
         }
-
-        val enter = createFlatKeyButton(isControl = true).apply {
-            text = getString(R.string.key_enter)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setOnClickListener { handleEnter() }
-        }
-
-        val controls = listOf(shift, sym, kb, del, enter)
-        for (button in controls) {
-            val lp = LinearLayout.LayoutParams(0, height, 1f).apply {
-                setMargins(margin, margin, margin, margin)
-            }
-            row.addView(button, lp)
-        }
-
-        return row
-    }
-
-    private fun createFlatKeyButton(isControl: Boolean): Button {
-        val bgRes = if (isControl) R.drawable.control_flat_bg else R.drawable.key_flat_bg
-        val textColor = getColor(R.color.text_primary)
-        return Button(this).apply {
-            background = getDrawable(bgRes)?.mutate()
-            backgroundTintList = null
-            foreground = null
-            stateListAnimator = null
-            outlineProvider = null
-            elevation = 0f
-            translationZ = 0f
-            minWidth = 0
-            minHeight = 0
-            minimumWidth = 0
-            minimumHeight = 0
-            setPadding(0, 0, 0, 0)
-            includeFontPadding = false
-            gravity = Gravity.CENTER
-            isAllCaps = false
-            transformationMethod = null
-            maxLines = 1
-            isFocusable = false
-            isFocusableInTouchMode = false
-            setTextColor(textColor)
-            disableAllFeedback(this)
-        }
-    }
 
     private fun disableAllFeedback(view: View) {
         view.isSoundEffectsEnabled = false
@@ -328,38 +615,8 @@ class ScrambledImeService : InputMethodService() {
         view.defaultFocusHighlightEnabled = false
     }
 
-    private fun updateControlLabels() {
-        shiftButton?.text = getString(
-            if (isShifted) R.string.key_shift_on else R.string.key_shift_off
-        )
-        symButton?.text = getString(
-            if (isSymbolsMode) R.string.key_abc else R.string.key_sym
-        )
-    }
-
-    private fun renderShuffledKeys() {
-        buildGridIfNeeded()
-        val nextChars = if (isSymbolsMode) {
-            shuffler.shuffleSymbols()
-        } else {
-            shuffler.shuffleAlphanumeric(uppercase = isShifted)
-        }
-
-        currentChars = nextChars
-        val spaceLabel = getString(R.string.key_space_label)
-        val count = minOf(keyButtons.size, nextChars.size)
-        for (i in 0 until count) {
-            val ch = nextChars[i]
-            keyButtons[i].text = if (ch == ' ') spaceLabel else ch.toString()
-        }
-    }
-
-    private fun onCharacterKeyPressed(slotIndex: Int) {
-        val ch = currentChars.getOrNull(slotIndex) ?: return
-        currentInputConnection?.commitText(ch.toString(), 1)
-        if (ImePrefs.isShuffleOnEveryTap(this)) {
-            renderShuffledKeys()
-        }
+    private fun commitText(text: String) {
+        currentInputConnection?.commitText(text, 1)
     }
 
     private fun deleteOneChar() {
@@ -416,16 +673,16 @@ class ScrambledImeService : InputMethodService() {
         )
     }
 
-    private fun dp(value: Int): Int =
+    private fun dp(value: Int): Int = dpF(value.toFloat()).toInt()
+
+    private fun dpF(value: Float): Float =
         TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
-            value.toFloat(),
+            value,
             resources.displayMetrics
-        ).toInt()
+        )
 
     companion object {
-        private val MAIN_ROW_SIZES = intArrayOf(9, 9, 9, 9)
-        private val SYMBOL_ROW_SIZES = intArrayOf(10, 10, 10, 9)
         private const val DELETE_INITIAL_DELAY_MS = 400L
         private const val DELETE_REPEAT_INTERVAL_MS = 65L
     }

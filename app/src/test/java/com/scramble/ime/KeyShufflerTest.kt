@@ -1,54 +1,107 @@
 package com.scramble.ime
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyShufflerTest {
 
     private val shuffler = KeyShuffler()
 
-    @Test
-    fun shuffleAlphanumeric_preservesAll36LowercaseKeysWithNoDuplicatesOrMissing() {
-        val result = shuffler.shuffleAlphanumeric(uppercase = false)
+    private class InMemoryLayoutStorage(var saved: FixedLayout? = null) : LayoutStorage {
+        var writeCount: Int = 0
 
-        assertEquals(36, result.size)
-        assertEquals(36, result.toSet().size)
-        assertEquals(KeyShuffler.ALPHANUMERIC_LOWER_KEYS.toSet(), result.toSet())
+        override fun read(): FixedLayout? = saved
+
+        override fun write(layout: FixedLayout) {
+            saved = layout
+            writeCount++
+        }
     }
 
     @Test
-    fun shuffleAlphanumeric_preservesAll36UppercaseKeysWithNoDuplicatesOrMissing() {
-        val result = shuffler.shuffleAlphanumeric(uppercase = true)
+    fun generateFixedLayout_preservesAllDigitsLettersAndSymbolsWithNoDuplicates() {
+        val layout = shuffler.generateFixedLayout()
 
-        assertEquals(36, result.size)
-        assertEquals(36, result.toSet().size)
-        assertEquals(KeyShuffler.ALPHANUMERIC_UPPER_KEYS.toSet(), result.toSet())
+        assertEquals(10, layout.digits.length)
+        assertEquals(10, layout.digits.toSet().size)
+        assertEquals(KeyShuffler.DIGITS.toSet(), layout.digits.toSet())
+
+        assertEquals(26, layout.letters.length)
+        assertEquals(26, layout.letters.toSet().size)
+        assertEquals(KeyShuffler.LETTERS_LOWER.toSet(), layout.letters.toSet())
+
+        assertEquals(32, layout.symbols.length)
+        assertEquals(32, layout.symbols.toSet().size)
+        assertEquals(KeyShuffler.SYMBOLS.toSet(), layout.symbols.toSet())
+
+        assertTrue(KeyShuffler.isValidLayout(layout))
     }
 
     @Test
-    fun shuffleSymbols_preservesAllSymbolModeKeysWithNoDuplicatesOrMissing() {
-        val expected = ("0123456789" + "!@#$%^&*()-_=+[]{}|;:',.<>?/" + " ").toList()
-        val result = shuffler.shuffleSymbols()
+    fun generateFixedLayout_containsEveryRequestedAsciiPasswordSymbol() {
+        val layout = shuffler.generateFixedLayout()
+        val requiredSymbols = "!@#$%^&*()-_=+[]{}|;:',.<>?/~`\"\\"
 
-        assertEquals(expected.size, result.size)
-        assertEquals(expected.size, result.toSet().size)
-        assertEquals(expected.toSet(), result.toSet())
+        val symbolSet = layout.symbols.toSet()
+        for (ch in requiredSymbols) {
+            assertTrue("Missing symbol: $ch", ch in symbolSet)
+        }
     }
 
     @Test
-    fun consecutiveAlphanumericShuffles_produceDistinctLayouts() {
-        val first = shuffler.shuffleAlphanumeric()
-        val second = shuffler.shuffleAlphanumeric()
+    fun loadOrCreate_generatesOnceAndPersistsSameLayoutAcrossCalls() {
+        val storage = InMemoryLayoutStorage()
 
-        assertNotEquals(first, second)
+        val first = shuffler.loadOrCreate(storage)
+        val second = shuffler.loadOrCreate(storage)
+        val third = shuffler.loadOrCreate(storage)
+
+        assertEquals(1, storage.writeCount)
+        assertEquals(first, second)
+        assertEquals(first, third)
+        assertTrue(KeyShuffler.isValidLayout(first))
     }
 
     @Test
-    fun consecutiveSymbolShuffles_produceDistinctLayouts() {
-        val first = shuffler.shuffleSymbols()
-        val second = shuffler.shuffleSymbols()
+    fun loadOrCreate_regeneratesWhenStoredLayoutIsCorrupted() {
+        val storage = InMemoryLayoutStorage(
+            saved = FixedLayout(
+                digits = "0012345678",
+                letters = "abc",
+                symbols = "!@#"
+            )
+        )
 
-        assertNotEquals(first, second)
+        val recovered = shuffler.loadOrCreate(storage)
+
+        assertEquals(1, storage.writeCount)
+        assertTrue(KeyShuffler.isValidLayout(recovered))
+        assertEquals(recovered, storage.saved)
+    }
+
+    @Test
+    fun regenerate_replacesStoredLayoutWithNewValidDistinctLayout() {
+        val storage = InMemoryLayoutStorage()
+
+        val initial = shuffler.loadOrCreate(storage)
+        val regenerated = shuffler.regenerate(storage)
+
+        assertEquals(2, storage.writeCount)
+        assertTrue(KeyShuffler.isValidLayout(regenerated))
+        assertEquals(regenerated, storage.saved)
+        assertNotEquals(initial, regenerated)
+    }
+
+    @Test
+    fun isValidLayout_rejectsDuplicatesAndMissingCharacters() {
+        val valid = shuffler.generateFixedLayout()
+
+        assertFalse(KeyShuffler.isValidLayout(valid.copy(digits = "0023456789")))
+        assertFalse(KeyShuffler.isValidLayout(valid.copy(digits = "012345678")))
+        assertFalse(KeyShuffler.isValidLayout(valid.copy(letters = "a" + valid.letters.drop(1))))
+        assertFalse(KeyShuffler.isValidLayout(valid.copy(symbols = valid.symbols.drop(1))))
     }
 }
